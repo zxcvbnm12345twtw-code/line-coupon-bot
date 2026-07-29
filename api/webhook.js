@@ -22,19 +22,15 @@ const doc = new GoogleSpreadsheet(
 );
 
 // ============================================================
-// 活動時間設定
-// 2026/09/01 00:00 起停止發放新優惠碼（台灣時間 UTC+8）
+// 活動結束時間
+// 2026/07/28 為最後一天
+// 2026/07/29 00:00 起，活動停止（台灣時間 UTC+8）
 // ============================================================
-const CAMPAIGN_END_AT = new Date('2026-09-01T00:00:00+08:00');
+const CAMPAIGN_END_AT = new Date('2026-07-29T00:00:00+08:00');
 
 function isCampaignActive() {
   return Date.now() < CAMPAIGN_END_AT.getTime();
 }
-
-const campaignEndedMessage =
-  '🌿 感謝您的支持！\n\n' +
-  '「加入官方 LINE 領取 100 元折價券」活動已於 2026 年 8 月 31 日圓滿結束。\n\n' +
-  '後續新品與門市活動資訊，仍會透過官方 LINE 與您分享。';
 
 // --- 門市資料對照表 ---
 const storeConfig = {
@@ -94,12 +90,10 @@ async function handleEvent(event, req) {
   // 加入好友／封鎖後重新加入
   // ==========================================================
   if (event.type === 'follow') {
-    // 活動結束後，不再顯示門市選擇及領券按鈕
+    // 活動結束後完全靜默：
+    // 不傳歡迎訊息，也不顯示門市選單
     if (!isCampaignActive()) {
-      return client.replyMessage(event.replyToken, {
-        type: 'text',
-        text: campaignEndedMessage,
-      });
+      return;
     }
 
     return client.replyMessage(event.replyToken, {
@@ -162,7 +156,7 @@ async function handleEvent(event, req) {
   }
 
   // ==========================================================
-  // 文字訊息
+  // 只處理文字訊息
   // ==========================================================
   if (
     event.type !== 'message' ||
@@ -171,47 +165,122 @@ async function handleEvent(event, req) {
     return;
   }
 
-  const storeId = event.message.text.trim().toUpperCase();
+  const storeId = event.message.text
+    .trim()
+    .toUpperCase();
 
-  // 不是有效門市代碼，維持目前設定：不回覆
+  // 不是有效門市代碼，不回覆
   if (!storeConfig[storeId]) {
     return;
   }
 
-  // 先讀取資料，確認這位使用者是否曾經領過券
-  await doc.loadInfo();
-
-  const logSheet = doc.sheetsByTitle['user_log'];
-  const couponSheet = doc.sheetsByTitle['coupon_pool'];
-
-  if (!logSheet || !couponSheet) {
-    throw new Error('找不到 user_log 或 coupon_pool 工作表');
+  // ==========================================================
+  // 活動結束後完全靜默
+  // 此判斷位於所有 Google Sheet、Audience API 操作之前
+  // 因此不會讀取資料、不會發券、不會新增會員、不會回覆
+  // ==========================================================
+  if (!isCampaignActive()) {
+    return;
   }
 
-  const logRows = await logSheet.getRows();
+  // ==========================================================
+  // 以下流程只會在活動期間執行
+  // ==========================================================
 
+  // A. 抓取用戶暱稱
+  let userName = '未知用戶';
+
+  try {
+    const profile = await client.getProfile(userId);
+    userName = profile.displayName;
+  } catch (e) {
+    console.error('Profile Error:', e);
+  }
+
+  // B. 自動加入 LINE 受眾
+  try {
+    const audienceId =
+      storeConfig[storeId].audienceId;
+
+    const audienceResponse = await fetch(
+      'https://api.line.me/v2/bot/audienceGroup/upload',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization:
+            `Bearer ${process.env.LINE_CHANNEL_ACCESS_TOKEN}`,
+        },
+        body: JSON.stringify({
+          audienceGroupId: Number(audienceId),
+          audiences: [
+            {
+              id: userId,
+            },
+          ],
+        }),
+      }
+    );
+
+    if (!audienceResponse.ok) {
+      const errorText =
+        await audienceResponse.text();
+
+      console.error(
+        'Audience API Error:',
+        audienceResponse.status,
+        errorText
+      );
+    }
+  } catch (apiErr) {
+    console.error(
+      'Audience API Error:',
+      apiErr
+    );
+  }
+
+  // C. 連接 Google Sheets
+  await doc.loadInfo();
+
+  const logSheet =
+    doc.sheetsByTitle['user_log'];
+
+  const couponSheet =
+    doc.sheetsByTitle['coupon_pool'];
+
+  if (!logSheet || !couponSheet) {
+    throw new Error(
+      '找不到 user_log 或 coupon_pool 工作表'
+    );
+  }
+
+  const logRows =
+    await logSheet.getRows();
+
+  // D. 檢查此用戶是否已經領取過
   const hasClaimed = logRows.find(
-    (row) => row.get('user_id') === userId
+    (row) =>
+      row.get('user_id') === userId
   );
 
-  // ==========================================================
-  // 曾經領過券的人
-  // 活動結束後仍可找回原優惠碼及查詢核銷狀態
-  // ==========================================================
   if (hasClaimed) {
-    const oldCode = hasClaimed.get('coupon_code');
+    const oldCode =
+      hasClaimed.get('coupon_code');
+
     const isUsed =
-      hasClaimed.get('is_redeemed') === 'YES';
+      hasClaimed.get('is_redeemed') ===
+      'YES';
 
     const claimedStoreId =
       hasClaimed.get('store_id');
 
     const redeemedTime =
-      hasClaimed.get('redeemed_at') || '時間不詳';
+      hasClaimed.get('redeemed_at') ||
+      '時間不詳';
 
-    const storeName = storeConfig[claimedStoreId]
-      ? storeConfig[claimedStoreId].name
-      : claimedStoreId;
+    const storeName =
+      storeConfig[claimedStoreId]?.name ||
+      claimedStoreId;
 
     let resText =
       `您已領取過囉！\n` +
@@ -230,106 +299,63 @@ async function handleEvent(event, req) {
         `\nhttps://${host}/api/redeem?code=${encodeURIComponent(oldCode)}`;
     }
 
-    return client.replyMessage(event.replyToken, {
-      type: 'text',
-      text: resText,
-    });
-  }
-
-  // ==========================================================
-  // 活動結束後
-  // 尚未領過的人不再發券、不加入受眾、不新增資料
-  // ==========================================================
-  if (!isCampaignActive()) {
-    return client.replyMessage(event.replyToken, {
-      type: 'text',
-      text: campaignEndedMessage,
-    });
-  }
-
-  // ==========================================================
-  // 以下僅在活動期間執行
-  // ==========================================================
-
-  // A. 抓取用戶暱稱
-  let userName = '未知用戶';
-
-  try {
-    const profile = await client.getProfile(userId);
-    userName = profile.displayName;
-  } catch (e) {
-    console.error('Profile Error:', e);
-  }
-
-  // B. 自動加入 LINE 門市受眾
-  try {
-    const audienceId =
-      storeConfig[storeId].audienceId;
-
-    const audienceResponse = await fetch(
-      'https://api.line.me/v2/bot/audienceGroup/upload',
+    return client.replyMessage(
+      event.replyToken,
       {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization:
-            `Bearer ${process.env.LINE_CHANNEL_ACCESS_TOKEN}`,
-        },
-        body: JSON.stringify({
-          audienceGroupId: Number(audienceId),
-          audiences: [{ id: userId }],
-        }),
+        type: 'text',
+        text: resText,
       }
     );
-
-    if (!audienceResponse.ok) {
-      const audienceError =
-        await audienceResponse.text();
-
-      console.error(
-        'Audience API Error:',
-        audienceResponse.status,
-        audienceError
-      );
-    }
-  } catch (apiErr) {
-    console.error('Audience API Error:', apiErr);
   }
 
-  // C. 領取新序號
-  const couponRows = await couponSheet.getRows();
+  // E. 取得尚未分配的優惠碼
+  const couponRows =
+    await couponSheet.getRows();
 
-  const availableCoupon = couponRows.find(
-    (row) => row.get('status') === 'unused'
-  );
+  const availableCoupon =
+    couponRows.find(
+      (row) =>
+        row.get('status') === 'unused'
+    );
 
   if (!availableCoupon) {
-    return client.replyMessage(event.replyToken, {
-      type: 'text',
-      text:
-        '抱歉，目前的優惠券已全數領完，' +
-        '請洽現場人員。',
-    });
+    return client.replyMessage(
+      event.replyToken,
+      {
+        type: 'text',
+        text:
+          '抱歉，目前的優惠券已全數領完，請洽現場人員。',
+      }
+    );
   }
 
   const couponCode =
     availableCoupon.get('code');
 
-  const assignedAt = new Date().toLocaleString(
-    'zh-TW',
-    {
+  const assignedAt =
+    new Date().toLocaleString('zh-TW', {
       timeZone: 'Asia/Taipei',
-    }
+    });
+
+  // F. 更新 coupon_pool
+  availableCoupon.set(
+    'status',
+    'assigned'
   );
 
-  // D. 更新 coupon_pool
-  availableCoupon.set('status', 'assigned');
-  availableCoupon.set('user_id', userId);
-  availableCoupon.set('assigned_at', assignedAt);
+  availableCoupon.set(
+    'user_id',
+    userId
+  );
+
+  availableCoupon.set(
+    'assigned_at',
+    assignedAt
+  );
 
   await availableCoupon.save();
 
-  // E. 寫入 user_log
+  // G. 寫入 user_log
   await logSheet.addRow({
     user_id: userId,
     user_name: userName,
@@ -340,16 +366,19 @@ async function handleEvent(event, req) {
     redeemed_at: '',
   });
 
-  // F. 回傳領券成功訊息
-  return client.replyMessage(event.replyToken, {
-    type: 'text',
-    text:
-      `已為您登記門市 ${storeConfig[storeId].name}\n` +
-      `您的專屬優惠碼為：${couponCode}\n\n` +
-      `請出示給門市人員進行核銷。\n\n` +
-      `⚠️ 此優惠碼僅適用於實體門市消費\n` +
-      `線上官網商店恕不適用。\n\n` +
-      `店員核銷專用連結：\n` +
-      `https://${host}/api/redeem?code=${encodeURIComponent(couponCode)}`,
-  });
+  // H. 回傳領券成功訊息
+  return client.replyMessage(
+    event.replyToken,
+    {
+      type: 'text',
+      text:
+        `已為您登記門市 ${storeConfig[storeId].name}\n` +
+        `您的專屬優惠碼為：${couponCode}\n\n` +
+        `請出示給門市人員進行核銷。\n\n` +
+        `⚠️ 此優惠碼僅適用於實體門市消費\n` +
+        `線上官網商店恕不適用。\n\n` +
+        `店員核銷專用連結：\n` +
+        `https://${host}/api/redeem?code=${encodeURIComponent(couponCode)}`,
+    }
+  );
 }
