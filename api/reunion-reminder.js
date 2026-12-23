@@ -22,7 +22,7 @@ async function quota(){
 async function send(user,key){
  const res=await fetch('https://api.line.me/v2/bot/message/push',{
   method:'POST',headers:{...authHeaders(),'Content-Type':'application/json','X-Line-Retry-Key':key},
-  body:JSON.stringify({to:user,messages:[{type:'text',text:'人到齊了，年就到了💕《一屋笑語》今天在寶芝林官網搶先開播，歡迎妳來看看！\n'+URL}]})
+  body:JSON.stringify({to:user,messages:[{type:'text',text:"🔔 妳預約的《一屋笑語，滿堂春色》開播囉！\n\n人到齊了，年就到了。🏮\n在團圓的日子到來之前，寶芝林想先陪妳一起感受那份回家的溫暖。\n\n💕 邀妳搶先觀看：https://www.bauslin.com.tw/#bl-cny27-films"}]})
  });
  return res.ok || (res.status===409&&res.headers.has('x-line-accepted-request-id'))?'accepted':'failed';
 }
