@@ -17,7 +17,7 @@ test('exact subscribe and cancel; unrelated text untouched; duplicate webhook ig
  const f=fixture(), s=createService({...f,clock:()=>OPEN_AT+20,enabled:true});
  assert.equal(await s.handle(f.event(1,'一般問候')),false);
  await s.handle(f.event(2,SUBSCRIBE));await s.handle(f.event(2,SUBSCRIBE));
- assert.equal(f.rows.length,1);assert.deepEqual(pending(f.rows),[id]);assert(f.messages[0].includes('✅ 訂閱成功！我們會在《一屋笑語》開播時通知妳。本服務僅提供一次性開播提醒，不會訂閱長期推播。'));assert(f.messages[0].includes(UNSUBSCRIBE));
+ assert.equal(f.rows.length,1);assert.deepEqual(pending(f.rows),[id]);assert.equal(f.messages[0],"✅ 小寶，妳預約成功囉！💕\n\n🏮《一屋笑語，滿堂春色》\n📅 1/25 晚間 6 點｜官網搶先開播\n\n到時候我們會提醒妳一起來看，提前感受新年的團圓與溫暖🥰\n\n🔔 本次僅提供一次性開播提醒，不會訂閱長期推播。\n\n記得保持寶芝林 LINE 好友狀態唷！若想取消提醒，傳送「取消一屋笑語訂閱」即可。");assert(f.messages[0].includes(UNSUBSCRIBE));
  await s.handle(f.event(3,UNSUBSCRIBE));assert.deepEqual(pending(f.rows),[]);assert(f.messages[1].includes('已取消'));
  await s.handle(f.event(4,SUBSCRIBE));assert.deepEqual(pending(f.rows),[id]);
 });
