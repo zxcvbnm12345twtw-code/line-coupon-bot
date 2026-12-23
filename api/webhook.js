@@ -1,3 +1,4 @@
+const { validSignature, createService, makeStore } = require('../lib/reunion');
 const { Client } = require('@line/bot-sdk');
 const { GoogleSpreadsheet } = require('google-spreadsheet');
 const { JWT } = require('google-auth-library');
@@ -57,26 +58,37 @@ const storeConfig = {
 };
 
 // 2. Webhook 入口
-export default async function handler(req, res) {
-  if (req.method !== 'POST') {
-    return res.status(405).send('Method Not Allowed');
+const reunion = createService({
+  store: makeStore(doc),
+  reply: (token, message) => client.replyMessage(token, message),
+  enabled: process.env.REUNION_SUBSCRIBE_ENABLED === '1',
+  testCode: process.env.REUNION_TEST_CODE || '',
+});
+
+export default {
+  async fetch(request) {
+    if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 });
+    const raw = Buffer.from(await request.arrayBuffer());
+    if (!validSignature(raw, request.headers.get('x-line-signature'), config.channelSecret)) {
+      return new Response('Invalid signature', { status: 401 });
+    }
+    try {
+      const body = JSON.parse(raw.toString('utf8'));
+      const events = Array.isArray(body?.events) ? body.events : [];
+      const req = { headers: { host: new URL(request.url).host } };
+      // LINE delivers events in a batch. Process subscription events sequentially so
+      // subscribe/cancel ordering stays correct. The existing coupon handler is preserved.
+      for (const event of events) {
+        if (!await reunion.handle(event)) await handleEvent(event, req);
+      }
+      return new Response('OK', { status: 200 });
+    } catch (err) {
+      // Do not log customer IDs, message content, tokens or raw exception details.
+      console.error('Webhook processing failed');
+      return new Response('Internal Error', { status: 500 });
+    }
   }
-
-  try {
-    const events = Array.isArray(req.body?.events)
-      ? req.body.events
-      : [];
-
-    await Promise.all(
-      events.map((event) => handleEvent(event, req))
-    );
-
-    return res.status(200).send('OK');
-  } catch (err) {
-    console.error('Webhook Error:', err);
-    return res.status(500).send('Internal Error');
-  }
-}
+};
 
 async function handleEvent(event, req) {
   const userId = event?.source?.userId;
@@ -382,3 +394,4 @@ async function handleEvent(event, req) {
     }
   );
 }
+
